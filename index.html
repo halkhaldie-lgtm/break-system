@@ -260,6 +260,15 @@
         .btn:active { transform: scale(0.98); }
         .btn-green { background: #0d9488; }
         .btn-amber { background: #d97706; color: white; }
+        .qb-wrap { flex: 1; min-width: 110px; position: relative; display: flex; }
+        .qb-wrap #quickBreakBtn { flex: 1; min-width: 0; }
+        .qb-dot { position: absolute; top: 7px; right: 7px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(255,255,255,.85); cursor: help; z-index: 2; }
+        .qb-dot.on  { background: #22c55e; box-shadow: 0 0 8px 2px rgba(34,197,94,.75); }
+        .qb-dot.off { background: #ef4444; box-shadow: 0 0 8px 2px rgba(239,68,68,.75); }
+        .qb-dot.admin { cursor: pointer; }
+        .qb-dot::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 8px); right: -6px; width: max-content; max-width: 220px; background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: .78rem; font-weight: 600; line-height: 1.35; text-align: left; opacity: 0; pointer-events: none; transform: translateY(4px); transition: .15s; }
+        .qb-dot:hover::after { opacity: 1; transform: none; }
+        #quickBreakBtn.paused { opacity: .6; filter: grayscale(.45); }
         .btn-purple { background: #7c3aed; }
         .btn-red { background: #451a03; color: #f87171; border: 1px solid #7f1d1d; padding: 6px 12px; font-size: 0.85rem; border-radius: 8px; }
         .btn-gray { background: #334155; color: #cbd5e1; border: 1px solid #475569; font-size: 0.8rem; padding: 6px 12px; border-radius: 8px; }
@@ -531,7 +540,10 @@
             <div style="font-weight: bold; color: var(--accent-blue); font-size: 0.95rem;" id="welcomeEmpLabel">Welcome: -</div>
             <div class="action-buttons">
                 <button type="button" class="btn btn-green" onclick="submitBreak('normal')">Normal Break 🏃</button>
-                <button type="button" class="btn btn-amber" onclick="submitBreak('quick')">⚡ Quick Break (5m)</button>
+                <div class="qb-wrap">
+                    <button type="button" class="btn btn-amber" id="quickBreakBtn" onclick="submitBreak('quick')">⚡ Quick Break (5m)</button>
+                    <span class="qb-dot on" id="quickBreakFlag" onclick="toggleQuickBreak()" data-tip="Quick Break is active"></span>
+                </div>
                 <button type="button" class="btn btn-purple" onclick="submitBreak('request')">(Request Break From The Leader)</button>
             </div>
         </div>
@@ -733,6 +745,26 @@ const root = firebase.database();
 const db = root.ref(PATH_Q);
 const usersDb = root.ref(PATH_U);
 const archDb = root.ref(PATH_A);
+/* ---------- Quick Break on/off switch (admin only) ---------- */
+const PATH_S = LIVE ? 'alsalam_hospital_settings' : 'alsalam_hospital_settings_TEST';
+const settingsDb = root.ref(PATH_S);
+let quickBreakEnabled = true;          // default: enabled until the admin pauses it
+function updateQuickUI() {
+    const flag = document.getElementById('quickBreakFlag'), btn = document.getElementById('quickBreakBtn');
+    if (!flag || !btn) return;
+    flag.className = 'qb-dot ' + (quickBreakEnabled ? 'on' : 'off') + (isAdmin ? ' admin' : '');
+    flag.setAttribute('data-tip', quickBreakEnabled
+        ? (isAdmin ? 'Quick Break is active – click to pause it' : 'Quick Break is active')
+        : (isAdmin ? 'Quick Break is paused – click to enable it' : 'Quick Break is currently paused by the administrator'));
+    btn.classList.toggle('paused', !quickBreakEnabled);
+}
+function toggleQuickBreak() {
+    if (!isAdmin) return;                                   // employees can only see the status
+    const next = !quickBreakEnabled;
+    if (!confirm(next ? 'Enable Quick Break for all employees?' : 'Pause Quick Break for all employees?')) return;
+    settingsDb.child('quickBreakEnabled').set(next).catch(function () { showCustomAlert('Could not change the setting. Check the database rules.'); });
+}
+settingsDb.child('quickBreakEnabled').on('value', function (s) { quickBreakEnabled = s.val() !== false; updateQuickUI(); });
 let state = { active: [], waiting: [], requests: [], reports: [], swapLogs: [] };
 let usersState = {};
 let serverOffset = 0;
@@ -846,6 +878,7 @@ function checkTurnLogicAndNotifications() {
 function submitBreak(type) {
     initAudioContext();
     if (!currentLoggedInUser) { showCustomAlert('Please login first!'); return; }
+    if (type === 'quick' && !quickBreakEnabled) { showCustomAlert('⛔ Quick Break has been temporarily paused by the administrator.'); return; }
     const inSystem = [].concat(state.active, state.waiting, state.requests).some(mine);
     if (inSystem) { showCustomAlert('You already have an active, waiting or pending break request!'); return; }
     lastNotifiedTurnState = ''; stopTitleBlink();
@@ -1545,6 +1578,7 @@ function initTestBanner() {
     }
 
     function renderUI() {
+        updateQuickUI();
         const currentTime = nowTs();
         const adminActiveBadge = document.getElementById('adminActiveBadge');
         const topAdminBtn = document.getElementById('topAdminOptionBtn');
