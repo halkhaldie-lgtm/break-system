@@ -748,23 +748,28 @@ const archDb = root.ref(PATH_A);
 /* ---------- Quick Break on/off switch (admin only) ---------- */
 const PATH_S = LIVE ? 'alsalam_hospital_settings' : 'alsalam_hospital_settings_TEST';
 const settingsDb = root.ref(PATH_S);
-let quickBreakEnabled = true;          // default: enabled until the admin pauses it
+let quickBreakEnabled = null;          // null = not loaded yet (treated as closed); true/false = value from the server
 function updateQuickUI() {
     const flag = document.getElementById('quickBreakFlag'), btn = document.getElementById('quickBreakBtn');
     if (!flag || !btn) return;
-    flag.className = 'qb-dot ' + (quickBreakEnabled ? 'on' : 'off') + (isAdmin ? ' admin' : '');
-    flag.setAttribute('data-tip', quickBreakEnabled
+    flag.className = 'qb-dot ' + (quickBreakEnabled === true ? 'on' : 'off') + (isAdmin ? ' admin' : '');
+    flag.setAttribute('data-tip', quickBreakEnabled === null ? 'Checking Quick Break status…' : quickBreakEnabled
         ? (isAdmin ? 'Quick Break is active – click to pause it' : 'Quick Break is active')
         : (isAdmin ? 'Quick Break is paused – click to enable it' : 'Quick Break is currently paused by the administrator'));
-    btn.classList.toggle('paused', !quickBreakEnabled);
+    btn.classList.toggle('paused', quickBreakEnabled !== true);
 }
 function toggleQuickBreak() {
     if (!isAdmin) return;                                   // employees can only see the status
+    if (quickBreakEnabled === null) return;
     const next = !quickBreakEnabled;
     if (!confirm(next ? 'Enable Quick Break for all employees?' : 'Pause Quick Break for all employees?')) return;
     settingsDb.child('quickBreakEnabled').set(next).catch(function () { showCustomAlert('Could not change the setting. Check the database rules.'); });
 }
 settingsDb.child('quickBreakEnabled').on('value', function (s) { quickBreakEnabled = s.val() !== false; updateQuickUI(); });
+/* authoritative check straight from the server (never trusts the local copy) */
+function checkQuickAllowed() {
+    return settingsDb.child('quickBreakEnabled').once('value').then(function (s) { quickBreakEnabled = s.val() !== false; updateQuickUI(); return quickBreakEnabled; }).catch(function () { return false; });
+}
 let state = { active: [], waiting: [], requests: [], reports: [], swapLogs: [] };
 let usersState = {};
 let serverOffset = 0;
@@ -878,7 +883,16 @@ function checkTurnLogicAndNotifications() {
 function submitBreak(type) {
     initAudioContext();
     if (!currentLoggedInUser) { showCustomAlert('Please login first!'); return; }
-    if (type === 'quick' && !quickBreakEnabled) { showCustomAlert('⛔ Quick Break has been temporarily paused by the administrator.'); return; }
+    if (type === 'quick') {
+        if (quickBreakEnabled === false) { showCustomAlert('⛔ Quick Break has been temporarily paused by the administrator.'); return; }
+        checkQuickAllowed().then(function (ok) {
+            if (ok) doSubmitBreak(type); else showCustomAlert('⛔ Quick Break has been temporarily paused by the administrator.');
+        });
+        return;
+    }
+    doSubmitBreak(type);
+}
+function doSubmitBreak(type) {
     const inSystem = [].concat(state.active, state.waiting, state.requests).some(mine);
     if (inSystem) { showCustomAlert('You already have an active, waiting or pending break request!'); return; }
     lastNotifiedTurnState = ''; stopTitleBlink();
